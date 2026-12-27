@@ -327,6 +327,7 @@ impl Session {
             DeltaKind::FullDiff
         };
         MailCapabilities {
+            folder_write: true,
             moves: self.has("MOVE") || self.has("UIDPLUS"),
             // OBJECTID would allow it, but outside Gmail mode a remote id is a mailbox UID.
             object_ids: self.gmail(),
@@ -540,6 +541,46 @@ impl Session {
             self.list().await?;
         }
         Ok(self.gmail_folders.as_deref().unwrap_or_default())
+    }
+
+    /// The server's hierarchy delimiter, from `LIST "" ""`. `None` when the namespace is
+    /// flat: one name per mailbox, no levels.
+    pub(crate) async fn delimiter(&mut self) -> Result<Option<String>> {
+        let list = Command::new("LIST")
+            .string("")
+            .string("")
+            .budget(Budget::Listing);
+        let answer = self
+            .run(list, |r| {
+                matches!(r, Response::MailboxData(MailboxDatum::List(_)))
+            })
+            .await?;
+        Ok(answer.into_iter().find_map(|r| match r {
+            Response::MailboxData(MailboxDatum::List(l)) => l.delimiter.map(Cow::into_owned),
+            _ => None,
+        }))
+    }
+
+    /// CREATE (RFC 3501 6.3.3): makes an empty mailbox at `path`.
+    pub(crate) async fn create_mailbox(&mut self, path: &str) -> Result<()> {
+        self.run(Command::new("CREATE").string(path), |_| false)
+            .await?;
+        Ok(())
+    }
+
+    /// RENAME (RFC 3501 6.3.5): moves the mailbox `from` to `to`, its messages with it.
+    pub(crate) async fn rename_mailbox(&mut self, from: &str, to: &str) -> Result<()> {
+        self.run(Command::new("RENAME").string(from).string(to), |_| false)
+            .await?;
+        Ok(())
+    }
+
+    /// DELETE (RFC 3501 6.3.4): removes the mailbox. A tagged NO for a mailbox that still
+    /// holds messages is [`hyperbox_core::contract::Error::Rejected`], with the server's words.
+    pub(crate) async fn delete_mailbox(&mut self, path: &str) -> Result<()> {
+        self.run(Command::new("DELETE").string(path), |_| false)
+            .await?;
+        Ok(())
     }
 
     /// Opens a mailbox read-only.

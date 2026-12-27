@@ -438,6 +438,61 @@ impl MailSource for ImapSource {
         Box::pin(self.list_folders())
     }
 
+    fn create_folder<'a>(
+        &'a self,
+        parent: Option<&'a str>,
+        name: &'a str,
+    ) -> BoxFuture<'a, Result<RemoteFolder>> {
+        Box::pin(async move {
+            let mut slot = self.connection.lock().await;
+            let mut c = self.connection(&mut slot).await?;
+            let result = async {
+                let leaf = folders::encode_utf7(name);
+                let path = match (c.delimiter().await?, parent) {
+                    (Some(d), Some(parent)) => format!("{parent}{d}{leaf}"),
+                    _ => leaf,
+                };
+                c.create_mailbox(&path).await?;
+                Ok(RemoteFolder {
+                    remote_id: path,
+                    name: name.to_owned(),
+                    role: None,
+                })
+            }
+            .await;
+            Self::settle(&mut slot, c, result)
+        })
+    }
+
+    fn rename_folder<'a>(&'a self, folder: &'a str, name: &'a str) -> BoxFuture<'a, Result<()>> {
+        Box::pin(async move {
+            let mut slot = self.connection.lock().await;
+            let mut c = self.connection(&mut slot).await?;
+            let result = async {
+                let leaf = folders::encode_utf7(name);
+                let path = match c.delimiter().await?.filter(|d| !d.is_empty()) {
+                    Some(d) => match folder.rsplit_once(d.as_str()) {
+                        Some((parent, _)) => format!("{parent}{d}{leaf}"),
+                        None => leaf,
+                    },
+                    None => leaf,
+                };
+                c.rename_mailbox(folder, &path).await
+            }
+            .await;
+            Self::settle(&mut slot, c, result)
+        })
+    }
+
+    fn delete_folder<'a>(&'a self, folder: &'a str) -> BoxFuture<'a, Result<()>> {
+        Box::pin(async move {
+            let mut slot = self.connection.lock().await;
+            let mut c = self.connection(&mut slot).await?;
+            let result = c.delete_mailbox(folder).await;
+            Self::settle(&mut slot, c, result)
+        })
+    }
+
     fn sync<'a>(
         &'a self,
         since: Option<&'a SyncCursor>,

@@ -201,6 +201,9 @@ pub struct MailCapabilities {
     pub draft_mirror: bool,
     /// `sync` can give a [`Change::Summary`], and [`MailSource::body`] gives its body later.
     pub body_on_demand: bool,
+    /// The source makes, renames and removes server Folders (contract v20). The person may
+    /// change Folders only when this is true.
+    pub folder_write: bool,
 }
 
 /// How the server tells what changed since the last sync.
@@ -238,12 +241,39 @@ pub enum PushKind {
     EventSource,
 }
 
+/// The answer of a source that cannot change the server's Folders (contract v20).
+const FOLDER_WRITE: &str = "This account does not support changing folders.";
+
 pub trait MailSource: Send + Sync {
     /// Signs in when needed and says what the server offers (contract v14b). The engine calls it
     /// at the start of each sync round. It fails as `sync` would: `Auth`, `Offline`, `Server`.
     fn connect(&self) -> BoxFuture<'_, Result<MailCapabilities>>;
 
     fn folders(&self) -> BoxFuture<'_, Result<Vec<RemoteFolder>>>;
+
+    /// Makes a Folder on the server (contract v20). `parent`: the remote id of the Folder it
+    /// goes under; `None`: the top of the tree. The answer is the new Folder as the server
+    /// made it, so the caller can use its real id and name. `Error::Rejected` when the name is
+    /// not allowed there; a source that cannot change Folders answers `Rejected` always.
+    fn create_folder<'a>(
+        &'a self,
+        _parent: Option<&'a str>,
+        _name: &'a str,
+    ) -> BoxFuture<'a, Result<RemoteFolder>> {
+        Box::pin(async { Err(super::Error::Rejected(FOLDER_WRITE.into())) })
+    }
+
+    /// Changes the name of a Folder (contract v20). `folder`: its remote id; `name`: the whole
+    /// new name, not a path. The Folder keeps its place and its Messages.
+    fn rename_folder<'a>(&'a self, _folder: &'a str, _name: &'a str) -> BoxFuture<'a, Result<()>> {
+        Box::pin(async { Err(super::Error::Rejected(FOLDER_WRITE.into())) })
+    }
+
+    /// Removes a Folder (contract v20). `Error::Rejected` when it is not empty or not
+    /// allowed: the server's own rule, with its words.
+    fn delete_folder<'a>(&'a self, _folder: &'a str) -> BoxFuture<'a, Result<()>> {
+        Box::pin(async { Err(super::Error::Rejected(FOLDER_WRITE.into())) })
+    }
 
     /// Changes since `since`. `None` starts a first sync: the newest Messages first, at most
     /// `limit` per call, then older ones on later calls until `more` is false. A cursor the

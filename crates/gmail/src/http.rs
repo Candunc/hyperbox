@@ -189,6 +189,30 @@ impl Api {
         .await
     }
 
+    /// `PATCH users/me/<path>` with a JSON body; reads the answer.
+    pub(crate) async fn patch<T: DeserializeOwned>(
+        &self,
+        path: &[&str],
+        body: &impl Serialize,
+    ) -> Result<T> {
+        let req = self.request(Method::PATCH, path).json(body);
+        let cost = Cost::new(quota::cost(&Method::PATCH, path, &[]), Lane::Now);
+        self.json(req, cost, RequestKind::Normal, false, None).await
+    }
+
+    /// `DELETE users/me/<path>`; the answer is not read.
+    pub(crate) async fn delete(&self, path: &[&str]) -> Result<()> {
+        self.send(
+            self.request(Method::DELETE, path),
+            Cost::new(quota::cost(&Method::DELETE, path, &[]), Lane::Now),
+            RequestKind::Normal,
+            false,
+            None,
+        )
+        .await
+        .map(drop)
+    }
+
     pub async fn delete_draft(&self, id: &str) -> Result<()> {
         let path = ["drafts", id];
         self.send(

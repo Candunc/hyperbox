@@ -387,6 +387,7 @@ impl Script {
 impl MailSource for Fake {
     fn connect(&self) -> BoxFuture<'_, Result<MailCapabilities>> {
         let r = self.call("connect").map(|s| MailCapabilities {
+            folder_write: false,
             moves: true,
             object_ids: matches!(s.ids, Ids::Stable | Ids::Silent),
             delta: if s.full_diff {
