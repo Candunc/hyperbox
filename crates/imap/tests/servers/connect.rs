@@ -60,6 +60,8 @@ async fn capabilities_come_from_capability_after_sign_in() {
             server_search: true,
             draft_mirror: true,
             body_on_demand: true,
+            // Any IMAP server takes CREATE/RENAME/DELETE (contract v20).
+            folder_write: true,
         }
     );
     assert!(capabilities(&["UIDPLUS"], false).await.moves);

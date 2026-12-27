@@ -120,11 +120,44 @@ impl MailSource for GraphMail {
             server_search: false,
             draft_mirror: true,
             body_on_demand: true,
+            folder_write: true,
         })))
     }
 
     fn folders(&self) -> BoxFuture<'_, contract::Result<Vec<RemoteFolder>>> {
         Box::pin(async { self.list_folders().await.map_err(|e| self.contract(e)) })
+    }
+
+    fn create_folder<'a>(
+        &'a self,
+        parent: Option<&'a str>,
+        name: &'a str,
+    ) -> BoxFuture<'a, contract::Result<RemoteFolder>> {
+        Box::pin(async move {
+            self.make_folder(parent, name)
+                .await
+                .map_err(|e| self.contract(e))
+        })
+    }
+
+    fn rename_folder<'a>(
+        &'a self,
+        folder: &'a str,
+        name: &'a str,
+    ) -> BoxFuture<'a, contract::Result<()>> {
+        Box::pin(async move {
+            GraphMail::rename_folder(self, folder, name)
+                .await
+                .map_err(|e| self.contract(e))
+        })
+    }
+
+    fn delete_folder<'a>(&'a self, folder: &'a str) -> BoxFuture<'a, contract::Result<()>> {
+        Box::pin(async move {
+            self.delete_folder(folder)
+                .await
+                .map_err(|e| self.contract(e))
+        })
     }
 
     fn sync<'a>(

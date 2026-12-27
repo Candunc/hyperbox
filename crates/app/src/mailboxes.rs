@@ -256,6 +256,14 @@ async fn load(s: &'static Service, marks: Marks) -> String {
         }
     };
     value["outbox"] = outbox_counts(&s.engine.outbox().await.unwrap_or_default());
+    // Whether each Account's server takes folder changes (contract v20). The answer is known
+    // after the Account's first connect; the sidebar offers its folder menu only where yes.
+    if let Some(list) = value["accounts"].as_array_mut() {
+        for account in list.iter_mut() {
+            let id = account["id"].as_i64().unwrap_or_default();
+            account["canFolders"] = json!(s.engine.can_change_folders(AccountId(id)));
+        }
+    }
     value.to_string()
 }
 

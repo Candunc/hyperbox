@@ -123,6 +123,61 @@ AppFrame {
         onAccepted: Qt.callLater(() => root.calendarRequested(requestReason))
     }
     readonly property alias workspaceDraftError: draftRetention
+    // The sidebar's folder actions (discussion #536): make a folder under `folderTargetParent`
+    // (empty: the top of the tree), rename `folderTargetName`, or remove it. The server's
+    // answer comes back through MailService as a confirmation or a notice.
+    property string folderAction: "new"
+    property real folderTargetAccount: -1
+    property string folderTargetParent: ""
+    property string folderTargetName: ""
+    function askFolderName(action, account, parent, name) {
+        root.folderAction = action
+        root.folderTargetAccount = account
+        root.folderTargetParent = parent
+        root.folderTargetName = name
+        folderNameDialog.open()
+    }
+    Dialog {
+        id: folderNameDialog
+        objectName: "mailFolderNameDialog"
+        title: root.folderAction === "rename" ? qsTr("Rename folder") : qsTr("New folder")
+        body: root.folderAction === "rename"
+            ? qsTr("“%1” keeps the folder it is in.").arg(root.folderTargetName)
+            : root.folderTargetParent === ""
+                ? "" : qsTr("It will be inside “%1”.").arg(root.folderTargetParent)
+        confirmText: root.folderAction === "rename" ? qsTr("Rename") : qsTr("Create")
+        fields: [
+            TextField {
+                id: folderNameField
+                Layout.fillWidth: true
+                label: qsTr("Folder name")
+                hint: qsTr("The name the mail server will show.")
+            }
+        ]
+        onOpened: {
+            // A rename starts from the name under its parent, as the servers change only that.
+            folderNameField.text = root.folderAction === "rename"
+                ? root.folderTargetName.split("/").pop() : ""
+            folderNameField.input.forceActiveFocus(Qt.OtherFocusReason)
+        }
+        onAccepted: {
+            const name = folderNameField.text.trim()
+            if (name === "" || name === root.folderTargetName.split("/").pop()) return
+            if (root.folderAction === "rename")
+                MailService.renameFolder(root.folderTargetAccount, root.folderTargetName, name)
+            else
+                MailService.createFolder(root.folderTargetAccount, root.folderTargetParent, name)
+        }
+    }
+    Dialog {
+        id: folderDeleteDialog
+        objectName: "mailFolderDeleteDialog"
+        title: qsTr("Delete folder")
+        body: qsTr("“%1” will be removed from the account. Messages keep the folders they are in; a server that will not empty a folder says so.").arg(root.folderTargetName)
+        confirmText: qsTr("Delete")
+        danger: true
+        onAccepted: MailService.deleteFolder(root.folderTargetAccount, root.folderTargetName)
+    }
     readonly property alias compose: compose
     readonly property alias readerPane: pane
     readonly property alias outboxReader: outboxReader
@@ -1689,6 +1744,13 @@ AppFrame {
                     root.showPage(1)
                 }
                 onAccountToggled: (index, open) => root.setOpen(root.nav.accounts[index].id, open)
+                onFolderCreateRequested: (accountId, parentFolder) => root.askFolderName("new", accountId, parentFolder, "")
+                onFolderRenameRequested: (accountId, folderName) => root.askFolderName("rename", accountId, "", folderName)
+                onFolderDeleteRequested: (accountId, folderName) => {
+                    root.folderTargetAccount = accountId
+                    root.folderTargetName = folderName
+                    folderDeleteDialog.open()
+                }
             }
         }
         // The docked panel's handle, on its right border as the list's is on its own (in islands,
@@ -1856,6 +1918,13 @@ AppFrame {
                 onComposeClicked: { overlay.finishChoice(); root.compose.newMessage("sidebar") }
                 onMailboxActivated: (account, key, folderName) => { overlay.finishChoice(); root.go(account, key, folderName) }
                 onAccountToggled: (index, open) => root.setOpen(root.nav.accounts[index].id, open)
+                onFolderCreateRequested: (accountId, parentFolder) => root.askFolderName("new", accountId, parentFolder, "")
+                onFolderRenameRequested: (accountId, folderName) => root.askFolderName("rename", accountId, "", folderName)
+                onFolderDeleteRequested: (accountId, folderName) => {
+                    root.folderTargetAccount = accountId
+                    root.folderTargetName = folderName
+                    folderDeleteDialog.open()
+                }
             }
         }
     }
