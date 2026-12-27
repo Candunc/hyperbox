@@ -76,7 +76,7 @@ use hyperbox_core::contract::model::{
     Account, AccountId, Address, Draft, FlagChanges, FolderId, MessageId, ThreadId, Timestamp,
 };
 use hyperbox_core::contract::session::Session;
-use hyperbox_core::contract::source::SyncCursor;
+use hyperbox_core::contract::source::{MailSource, SyncCursor};
 use hyperbox_core::contract::store::Store;
 use hyperbox_core::contract::{Blocked, Error, Result};
 use hyperbox_core::debug_fetch;
@@ -913,6 +913,67 @@ impl Engine {
             r.worker.signals.wake.notify_one();
             r.worker.signals.calendar_wake.notify_one();
         }
+    }
+
+    /// Whether the person may make, rename and remove this Account's server Folders
+    /// (contract v20). False before the first [`MailSource::connect`]: nobody knows yet.
+    pub fn can_change_folders(&self, account: AccountId) -> bool {
+        self.loops().running.get(&account).is_some_and(|r| {
+            r.worker
+                .capabilities
+                .borrow()
+                .as_ref()
+                .is_some_and(|c| c.folder_write)
+        })
+    }
+
+    /// Makes a Folder on the server (contract v20). `parent`: the remote id of the Folder to
+    /// put it under, `None` for the top of the tree. On success the Account syncs at once, so
+    /// the store gains the new Folder. The error is the server's own: `Offline`, or `Rejected`
+    /// with its words (a name it does not allow).
+    pub async fn create_folder(
+        &self,
+        account: AccountId,
+        parent: Option<String>,
+        name: String,
+    ) -> Result<()> {
+        let source = self.running_source(account)?;
+        source.create_folder(parent.as_deref(), &name).await?;
+        self.wake(account);
+        Ok(())
+    }
+
+    /// Changes a Folder's name on the server; the Account syncs after.
+    pub async fn rename_folder(
+        &self,
+        account: AccountId,
+        folder: String,
+        name: String,
+    ) -> Result<()> {
+        let source = self.running_source(account)?;
+        source.rename_folder(&folder, &name).await?;
+        self.wake(account);
+        Ok(())
+    }
+
+    /// Removes a Folder from the server; the Account syncs after. A Folder the server will
+    /// not empty is `Rejected`, with its words.
+    pub async fn delete_folder(&self, account: AccountId, folder: String) -> Result<()> {
+        let source = self.running_source(account)?;
+        source.delete_folder(&folder).await?;
+        self.wake(account);
+        Ok(())
+    }
+
+    /// The source of a running Account, for one call now. A Folder change waits for nobody
+    /// in a queue: the person asked, the answer comes back to them.
+    fn running_source(&self, account: AccountId) -> Result<Arc<dyn MailSource>> {
+        let loops = self.loops();
+        loops
+            .running
+            .get(&account)
+            .map(|r| r.worker.source.clone())
+            .ok_or_else(|| Error::NotFound(format!("account {} is not running", account.0)))
     }
 
     /// Tries a blocked service of the Account again (contract v14d): the Account's loop runs

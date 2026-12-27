@@ -142,12 +142,29 @@ impl MailSource for Jmap {
                 server_search: false,
                 draft_mirror: false,
                 body_on_demand: true,
+                folder_write: true,
             })
         })
     }
 
     fn folders(&self) -> BoxFuture<'_, Result<Vec<RemoteFolder>>> {
         Box::pin(Jmap::folders(self))
+    }
+
+    fn create_folder<'a>(
+        &'a self,
+        parent: Option<&'a str>,
+        name: &'a str,
+    ) -> BoxFuture<'a, Result<RemoteFolder>> {
+        Box::pin(folders::create(&self.api, parent, name))
+    }
+
+    fn rename_folder<'a>(&'a self, folder: &'a str, name: &'a str) -> BoxFuture<'a, Result<()>> {
+        Box::pin(folders::rename(&self.api, folder, name))
+    }
+
+    fn delete_folder<'a>(&'a self, folder: &'a str) -> BoxFuture<'a, Result<()>> {
+        Box::pin(folders::remove(&self.api, folder))
     }
 
     /// One stream for the account (`push.rs`): any change calls `changed` with the Inbox, the

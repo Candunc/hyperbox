@@ -2,7 +2,9 @@
 //! call these, so an action takes one path (the store first, then the sync engine's queue; offline
 //! it waits in the queue). Each returns the steps that undo exactly what it changed.
 
-use hyperbox_core::contract::model::{FlagChanges, FolderId, FolderRole, MessageId, ThreadId};
+use hyperbox_core::contract::model::{
+    AccountId, FlagChanges, FolderId, FolderRole, MessageId, ThreadId,
+};
 use hyperbox_core::contract::{Error, Result};
 use hyperbox_sync::Engine;
 use serde::{Deserialize, Serialize};
@@ -203,6 +205,57 @@ pub async fn undo(engine: &Engine, steps: Vec<Undo>) -> Result<()> {
         }
     }
     Ok(())
+}
+
+/// Makes a Folder on the server, under the Folder whose full name is `parent` (empty: the top
+/// of the tree). The sidebar lists names; the server answers by id. The engine syncs the
+/// Account after, so the store gains the Folder when the server has it.
+pub async fn create_folder(
+    engine: &Engine,
+    account: AccountId,
+    parent: &str,
+    name: &str,
+) -> Result<()> {
+    let remote = if parent.is_empty() {
+        None
+    } else {
+        Some(remote_folder(engine, account, parent).await?)
+    };
+    engine.create_folder(account, remote, name.to_owned()).await
+}
+
+/// Renames the Folder whose full name is `folder`; it stays under its parent.
+pub async fn rename_folder(
+    engine: &Engine,
+    account: AccountId,
+    folder: &str,
+    name: &str,
+) -> Result<()> {
+    let remote = remote_folder(engine, account, folder).await?;
+    engine.rename_folder(account, remote, name.to_owned()).await
+}
+
+/// Removes the Folder whose full name is `folder`. The server refuses a Folder it will not
+/// empty, with its words.
+pub async fn delete_folder(engine: &Engine, account: AccountId, folder: &str) -> Result<()> {
+    let remote = remote_folder(engine, account, folder).await?;
+    engine.delete_folder(account, remote).await
+}
+
+/// The id the server knows the Folder named `name` by. The store lists the Folders the last
+/// sync saw; a name with no Folder means it is gone or not synced yet.
+async fn remote_folder(engine: &Engine, account: AccountId, name: &str) -> Result<String> {
+    let name = name.to_owned();
+    engine
+        .read(move |store| {
+            store
+                .folders(account)?
+                .into_iter()
+                .find(|f| f.name == name)
+                .map(|f| f.remote_id)
+                .ok_or_else(|| Error::NotFound(format!("There is no folder called {name}.")))
+        })
+        .await
 }
 
 /// Each Message's Folders.

@@ -84,6 +84,22 @@ pub mod qobject {
         #[qinvokable]
         #[cxx_name = "undoTrash"]
         fn undo_trash(self: &MailService, thread: f64);
+
+        /// Makes a Folder on the account's server, under the Folder whose full name is
+        /// `parent` (empty: the top of the tree). The server's answer comes back: a refusal
+        /// is a notice, success a confirmation.
+        #[qinvokable]
+        #[cxx_name = "createFolder"]
+        fn create_folder(self: &MailService, account: f64, parent: &QString, name: &QString);
+        /// Renames the Folder whose full name is `folder`; it stays under its parent.
+        #[qinvokable]
+        #[cxx_name = "renameFolder"]
+        fn rename_folder(self: &MailService, account: f64, folder: &QString, name: &QString);
+        /// Removes the Folder whose full name is `folder`. A Folder the server will not
+        /// empty is refused, with its words.
+        #[qinvokable]
+        #[cxx_name = "deleteFolder"]
+        fn delete_folder(self: &MailService, account: f64, folder: &QString);
         #[qinvokable]
         #[cxx_name = "markUnreadFrom"]
         fn mark_unread_from(self: &MailService, thread: f64, message: f64);
@@ -625,6 +641,52 @@ impl qobject::MailService {
     fn undo_trash(&self, thread: f64) {
         self.run(thread, |s, id| async move {
             s.trashed.undo(&s.engine, id).await
+        });
+    }
+
+    fn create_folder(&self, account: f64, parent: &QString, name: &QString) {
+        let (parent, name) = (parent.to_string(), name.to_string());
+        self.change_folder(format!("Created {name}"), move |s| async move {
+            commands::create_folder(&s.engine, AccountId(account as i64), &parent, &name).await
+        });
+    }
+
+    fn rename_folder(&self, account: f64, folder: &QString, name: &QString) {
+        let (folder, name) = (folder.to_string(), name.to_string());
+        self.change_folder(format!("Renamed to {name}"), move |s| async move {
+            commands::rename_folder(&s.engine, AccountId(account as i64), &folder, &name).await
+        });
+    }
+
+    fn delete_folder(&self, account: f64, folder: &QString) {
+        let folder = folder.to_string();
+        self.change_folder("Folder removed".to_string(), move |s| async move {
+            commands::delete_folder(&s.engine, AccountId(account as i64), &folder).await
+        });
+    }
+
+    /// One Folder change: it runs at once (the person is waiting on the dialog), reports the
+    /// server's words on refusal, and confirms with `done` after — the engine has already
+    /// woken the Account, so the sidebar gains or loses the row when the sync lands.
+    fn change_folder<F, Fut>(&self, done: String, action: F)
+    where
+        F: FnOnce(&'static Service) -> Fut + Send + 'static,
+        Fut: std::future::Future<Output = hyperbox_core::contract::Result<()>> + Send + 'static,
+    {
+        let qt = self.qt_thread();
+        let s = service();
+        s.spawn_change(async move {
+            match action(s).await {
+                Ok(()) => {
+                    let _ = qt.queue(move |service| {
+                        service.action_completed(QString::from(done.as_str()))
+                    });
+                }
+                Err(e) => {
+                    let text = e.to_string();
+                    let _ = qt.queue(move |service| service.notice(QString::from(text.as_str())));
+                }
+            }
         });
     }
 

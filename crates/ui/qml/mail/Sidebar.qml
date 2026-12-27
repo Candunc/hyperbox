@@ -51,6 +51,12 @@ T.Pane {
     signal composeClicked()
     signal mailboxActivated(real account, string key, string folder)
     signal accountToggled(int index, bool open)
+    // Changing the folders themselves (discussion #536): make one under `folder` (empty: the
+    // top of the tree), rename it, remove it. The shell answers with a dialog; the rows ask
+    // only where the account says `canFolders` — that its server takes changes.
+    signal folderCreateRequested(real account, string folder)
+    signal folderRenameRequested(real account, string folder)
+    signal folderDeleteRequested(real account, string folder)
 
     // The mailbox list's one Tab stop takes the focus (F6), else Compose.
     function focusCurrent(reason = Qt.TabFocusReason) {
@@ -113,18 +119,55 @@ T.Pane {
     }
 
     // The mailbox list is one Tab stop (roving): the current row. The arrows move inside it.
+    // A folder row whose account can change folders answers a right click or the Menu key with
+    // the folder's three actions (#536).
     component Entry: SidebarItem {
+        id: row
         readonly property bool tabStop: current
+        // The folder this row stands for, and whether its account takes folder changes.
+        property string folderName: ""
+        property bool canManage: false
+        signal createFolder(string folder)
+        signal renameFolder(string folder)
+        signal deleteFolder(string folder)
         Layout.fillWidth: true
         onIsland: root.island
         focusPolicy: tabStop || activeFocus ? Qt.TabFocus : Qt.NoFocus
         Keys.onUpPressed: root.moveFocus(this, -1)
         Keys.onDownPressed: root.moveFocus(this, 1)
         Keys.onPressed: event => {
-            if (event.key === Qt.Key_Home) root.moveFocus(this, -Infinity)
-            else if (event.key === Qt.Key_End) root.moveFocus(this, Infinity)
+            const key = event.key
+            if (key === Qt.Key_Menu || key === Qt.Key_F10 && event.modifiers & Qt.ShiftModifier) {
+                if (row.canManage) {
+                    folderMenu.active = true
+                    folderMenu.item.popupFromKeyboard(row)
+                    event.accepted = true
+                }
+                return
+            }
+            if (key === Qt.Key_Home) root.moveFocus(this, -Infinity)
+            else if (key === Qt.Key_End) root.moveFocus(this, Infinity)
             else return
             event.accepted = true
+        }
+        TapHandler {
+            acceptedButtons: Qt.RightButton
+            onTapped: eventPoint => {
+                if (!row.canManage) return
+                folderMenu.active = true
+                folderMenu.item.popup(row, eventPoint.position.x, eventPoint.position.y)
+            }
+        }
+        // Made on the first right click or Menu key, as the group head's menu is.
+        Loader {
+            id: folderMenu
+            active: false
+            sourceComponent: Menu {
+                onClosed: row.forceActiveFocus()
+                MenuItem { text: qsTr("New subfolder…"); icon.name: "plus"; onTriggered: row.createFolder(row.folderName) }
+                MenuItem { text: qsTr("Rename folder…"); onTriggered: row.renameFolder(row.folderName) }
+                MenuItem { text: qsTr("Delete folder"); icon.name: "trash"; danger: true; onTriggered: row.deleteFolder(row.folderName) }
+            }
         }
     }
 
@@ -186,8 +229,20 @@ T.Pane {
                 count: root.countUnread ? Math.max(0, modelData.count) : 0
                 countUnread: root.countUnread
                 current: root.isSelected(folderRows.accountData.id, "", modelData.folder)
+                folderName: modelData.folder
+                canManage: folderRows.accountData?.canFolders === true
+                onCreateFolder: folder => root.folderCreateRequested(folderRows.accountData.id, folder)
+                onRenameFolder: folder => root.folderRenameRequested(folderRows.accountData.id, folder)
+                onDeleteFolder: folder => root.folderDeleteRequested(folderRows.accountData.id, folder)
                 onClicked: root.mailboxActivated(folderRows.accountData.id, "", modelData.folder)
             }
+        }
+        // The top of the tree: a folder with no folder over it (#536).
+        Entry {
+            visible: folderRows.accountData?.canFolders === true
+            icon.name: "plus"
+            text: qsTr("New folder")
+            onClicked: root.folderCreateRequested(folderRows.accountData.id, "")
         }
     }
 

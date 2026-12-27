@@ -11,9 +11,9 @@ use std::collections::{HashMap, HashSet, VecDeque};
 use hyperbox_core::contract::model::FolderRole;
 use hyperbox_core::contract::source::RemoteFolder;
 use hyperbox_net::Lane;
-use reqwest::{StatusCode, Url};
+use reqwest::{Method, StatusCode, Url};
 use serde::Deserialize;
-use serde_json::Value;
+use serde_json::{Value, json};
 
 use super::GraphMail;
 use crate::api::{self, Request};
@@ -180,5 +180,72 @@ impl GraphMail {
         let body: Value = serde_json::from_slice(&answer.body).map_err(|_| error::unreadable())?;
         let id = body.get("id").and_then(Value::as_str);
         Ok(Some(id.ok_or_else(error::unreadable)?.to_owned()))
+    }
+
+    /// Makes a folder: `POST mailFolders` at the top, `POST mailFolders/{parent}/childFolders`
+    /// below one. The answer is the folder Graph made, with its id.
+    pub(crate) async fn make_folder(
+        &self,
+        parent: Option<&str>,
+        name: &str,
+    ) -> Result<RemoteFolder> {
+        let mut segments = vec!["me", "mailFolders"];
+        if let Some(parent) = parent {
+            segments.push(parent);
+            segments.push("childFolders");
+        }
+        let request = Request::write(
+            Method::POST,
+            self.api.url(&segments),
+            Some(json!({ "displayName": name })),
+        );
+        let body = self.api.json(&request).await?;
+        let folder: Folder = serde_json::from_value(body).map_err(|_| error::unreadable())?;
+        Ok(RemoteFolder {
+            remote_id: folder.id,
+            name: folder.display_name.unwrap_or_else(|| name.to_owned()),
+            role: None,
+        })
+    }
+
+    /// Renames a folder: `PATCH mailFolders/{folder}` with a new displayName.
+    pub(crate) async fn rename_folder(&self, folder: &str, name: &str) -> Result<()> {
+        self.write_ok(
+            Request::write(
+                Method::PATCH,
+                self.api.url(&["me", "mailFolders", folder]),
+                Some(json!({ "displayName": name })),
+            ),
+            true,
+        )
+        .await
+    }
+
+    /// Removes a folder: `DELETE mailFolders/{folder}`. Graph refuses a non-empty folder;
+    /// `failure` turns that into its words.
+    pub(crate) async fn delete_folder(&self, folder: &str) -> Result<()> {
+        self.write_ok(
+            Request::write(
+                Method::DELETE,
+                self.api.url(&["me", "mailFolders", folder]),
+                None,
+            ),
+            false,
+        )
+        .await
+    }
+
+    /// Sends a write and asks only that it succeeded. `json_ok`: the answer may carry a body
+    /// (PATCH sends one), or none (DELETE answers 204).
+    async fn write_ok(&self, request: Request, json_ok: bool) -> Result<()> {
+        let answer = self.api.send(&request).await?;
+        if answer.is_success()
+            && (!json_ok
+                || answer.body.is_empty()
+                || serde_json::from_slice::<Value>(&answer.body).is_ok())
+        {
+            return Ok(());
+        }
+        Err(self.api.failure(&answer, Asked::Write).await)
     }
 }

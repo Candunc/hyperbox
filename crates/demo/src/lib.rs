@@ -277,6 +277,7 @@ impl MailSource for DemoSource {
             server_search: false,
             draft_mirror: true,
             body_on_demand: true,
+            folder_write: false,
         })))
     }
 

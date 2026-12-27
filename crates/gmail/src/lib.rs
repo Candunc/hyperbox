@@ -60,8 +60,9 @@ use hyperbox_net::Lane;
 use crate::cursor::Cursor;
 use crate::http::Api;
 use crate::wire::{
-    Attachment, InsertBody, LabelList, Message, Modify, Profile, SendAsList, SendBody,
+    Attachment, InsertBody, Label, LabelList, Message, Modify, Profile, SendAsList, SendBody,
 };
+use serde_json::json;
 
 /// The Gmail API root in production.
 pub const DEFAULT_BASE_URL: &str = "https://gmail.googleapis.com";
@@ -152,6 +153,51 @@ impl GmailSource {
     async fn list_folders(&self) -> Result<Vec<RemoteFolder>> {
         let list: LabelList = self.api.get(&["labels"], &[]).await?;
         Ok(list.labels.iter().filter_map(labels::folder).collect())
+    }
+
+    /// `POST labels`. Gmail nests by name: a label under another is named `Parent/Child`, so
+    /// the parent's name is read first.
+    async fn make_folder(&self, parent: Option<&str>, name: &str) -> Result<RemoteFolder> {
+        let full = match parent {
+            Some(parent) => format!("{}/{name}", self.label_name(parent).await?),
+            None => name.to_owned(),
+        };
+        let label: Label = self
+            .api
+            .post(
+                &["labels"],
+                &[],
+                &json!({
+                    "name": full,
+                    "labelListVisibility": "labelShow",
+                    "messageListVisibility": "show",
+                }),
+            )
+            .await?;
+        Ok(RemoteFolder {
+            remote_id: label.id,
+            name: label.name,
+            role: None,
+        })
+    }
+
+    /// `PATCH labels/{id}` with the name rebuilt under the same parent, if it has one.
+    async fn change_folder_name(&self, folder: &str, name: &str) -> Result<()> {
+        let old = self.label_name(folder).await?;
+        let full = match old.rsplit_once('/') {
+            Some((parent, _)) => format!("{parent}/{name}"),
+            None => name.to_owned(),
+        };
+        let _: Label = self
+            .api
+            .patch(&["labels", folder], &json!({ "name": full }))
+            .await?;
+        Ok(())
+    }
+
+    /// The full name of a label, parent path included.
+    async fn label_name(&self, id: &str) -> Result<String> {
+        Ok(self.api.get::<Label>(&["labels", id], &[]).await?.name)
     }
 
     async fn sync_changes(&self, since: Option<&SyncCursor>, limit: usize) -> Result<Changes> {
@@ -392,6 +438,7 @@ impl MailSource for GmailSource {
             server_search: true,
             draft_mirror: true,
             body_on_demand: true,
+            folder_write: true,
         })))
     }
 
@@ -407,6 +454,22 @@ impl MailSource for GmailSource {
 
     fn folders(&self) -> BoxFuture<'_, Result<Vec<RemoteFolder>>> {
         Box::pin(self.list_folders())
+    }
+
+    fn create_folder<'a>(
+        &'a self,
+        parent: Option<&'a str>,
+        name: &'a str,
+    ) -> BoxFuture<'a, Result<RemoteFolder>> {
+        Box::pin(self.make_folder(parent, name))
+    }
+
+    fn rename_folder<'a>(&'a self, folder: &'a str, name: &'a str) -> BoxFuture<'a, Result<()>> {
+        Box::pin(self.change_folder_name(folder, name))
+    }
+
+    fn delete_folder<'a>(&'a self, folder: &'a str) -> BoxFuture<'a, Result<()>> {
+        Box::pin(async move { self.api.delete(&["labels", folder]).await })
     }
 
     fn sync<'a>(

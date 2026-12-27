@@ -95,6 +95,43 @@ fn display_name(path: &str, delimiter: Option<&str>) -> String {
     decode_utf7(leaf).unwrap_or_else(|| leaf.to_owned())
 }
 
+/// Modified UTF-7 (RFC 3501 5.1.3), the inverse of [`decode_utf7`]. Printable ASCII stays as
+/// it is, except `&`, which becomes `&-`. Each run of other characters becomes `&`, the
+/// unpadded base64 of its UTF-16BE bytes with `/` written as `,`, then `-`.
+pub(crate) fn encode_utf7(text: &str) -> String {
+    let mut out = String::new();
+    let mut units: Vec<u8> = Vec::new();
+    for ch in text.chars() {
+        if ch == '&' {
+            flush_units(&mut out, &mut units);
+            out.push_str("&-");
+        } else if (ch.is_ascii_graphic() || ch == ' ') && ch < '\x7f' {
+            flush_units(&mut out, &mut units);
+            out.push(ch);
+        } else {
+            units.extend(
+                String::from(ch)
+                    .encode_utf16()
+                    .flat_map(|u| u.to_be_bytes()),
+            );
+        }
+    }
+    flush_units(&mut out, &mut units);
+    out
+}
+
+/// Writes the base64 part for the run of UTF-16BE bytes collected so far, and clears it.
+fn flush_units(out: &mut String, units: &mut Vec<u8>) {
+    if units.is_empty() {
+        return;
+    }
+    use base64::Engine;
+    let encoded = base64::engine::general_purpose::STANDARD_NO_PAD.encode(std::mem::take(units));
+    out.push('&');
+    out.push_str(&encoded.replace('/', ","));
+    out.push('-');
+}
+
 /// Modified UTF-7: `&` starts base64 of UTF-16BE (with `,` for `/`), `-` ends it, `&-` is `&`.
 /// `None` when the text is not valid modified UTF-7.
 pub(crate) fn decode_utf7(text: &str) -> Option<String> {
@@ -138,6 +175,29 @@ mod tests {
             delimiter: Some("/".into()),
             attributes,
         }
+    }
+
+    #[test]
+    fn encode_utf7_is_the_reverse_of_decode_utf7() {
+        // The names a person is likeliest to type: plain, accented, CJK, and the `&` that
+        // starts an encoded run.
+        for name in [
+            "Reports",
+            "Café",
+            "日本語",
+            "A & B",
+            "Q3 & Q4 报告",
+            "a&b&c",
+        ] {
+            let encoded = encode_utf7(name);
+            assert_eq!(
+                decode_utf7(&encoded).as_deref(),
+                Some(name),
+                "{name} via {encoded}"
+            );
+        }
+        // ASCII stays ASCII: most folder names never enter a base64 run.
+        assert_eq!(encode_utf7("Reports/2026"), "Reports/2026");
     }
 
     #[test]

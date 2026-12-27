@@ -41,6 +41,7 @@ pub fn cost(method: &Method, path: &[&str], query: &[(&str, &str)]) -> u32 {
         (&Method::POST, ["messages", _, "trash"]) => 20,
         (&Method::POST, ["messages", _, "modify" | "untrash"]) => 5,
         (&Method::DELETE, ["messages", _]) => 10,
+        (&Method::POST, ["labels"]) | (&Method::PATCH | &Method::DELETE, ["labels", _]) => 1,
         // Anything new: the most a single message call costs.
         _ => 60,
     }
